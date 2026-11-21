@@ -4406,6 +4406,8 @@
         <button data-tab="contactos"><i data-lucide="contact-round"></i> Contactos y Leads</button>
         <button data-tab="cobros"><i data-lucide="wallet"></i> Cobros y Pagos</button>
         <button data-tab="socios"><i data-lucide="handshake"></i> Programa de Socios</button>
+        <button data-tab="web"><i data-lucide="globe"></i> Sitio web</button>
+        <button data-tab="cursos"><i data-lucide="graduation-cap"></i> Cursos</button>
       </div>
 
       <div id="fundadorTabCuentas">
@@ -4570,6 +4572,86 @@
           <div class="table-footer"><div class="count">Total por pagar: <strong id="socLiqTotal">$0,00</strong></div></div>
         </div>
       </div><!-- /fundadorTabSocios -->
+
+      <!-- CONSOLA · SITIO WEB (digiaccount.io): estado, visitas y contactos.
+           Datos: rpc web_resumen (sql/web_metricas.sql). Lo pinta assets/consola.js -->
+      <div id="fundadorTabWeb" hidden>
+        <div class="table-toolbar" style="justify-content:space-between;margin-bottom:14px;">
+          <div class="ter-filters" id="webPeriodo">
+            <button class="filter-chip" data-d="7">7 días</button>
+            <button class="filter-chip active" data-d="30">30 días</button>
+            <button class="filter-chip" data-d="90">90 días</button>
+          </div>
+          <span class="meta" id="webDesde" style="color:var(--fg-muted);font-size:.85rem;"></span>
+        </div>
+        <section class="kpi-row">
+          <div class="kpi"><div class="kpi-head"><span class="label">Visitantes hoy</span><span class="kpi-icon success"><i data-lucide="users"></i></span></div><div class="kpi-value" id="webKpiHoy">—</div><div class="kpi-sub"><span class="meta" id="webKpiHoySub">páginas vistas hoy</span></div></div>
+          <div class="kpi"><div class="kpi-head"><span class="label">Visitantes del período</span><span class="kpi-icon"><i data-lucide="eye"></i></span></div><div class="kpi-value" id="webKpiSes">—</div><div class="kpi-sub"><span class="meta" id="webKpiSesSub">—</span></div></div>
+          <div class="kpi"><div class="kpi-head"><span class="label">Clics a WhatsApp</span><span class="kpi-icon"><i data-lucide="message-circle"></i></span></div><div class="kpi-value" id="webKpiWa">—</div><div class="kpi-sub"><span class="meta">gente que te escribió desde la web</span></div></div>
+          <div class="kpi"><div class="kpi-head"><span class="label">Formularios</span><span class="kpi-icon"><i data-lucide="file-check"></i></span></div><div class="kpi-value" id="webKpiForm">—</div><div class="kpi-sub"><span class="meta" id="webKpiFormSub">Calendario + curso</span></div></div>
+        </section>
+        <div class="consola-grid">
+          <div class="consola-card"><h3>Estado de las páginas</h3><div id="webEstado"></div></div>
+          <div class="consola-card"><h3>Visitantes por día</h3><div id="webDias" class="consola-barras"></div></div>
+          <div class="consola-card"><h3>¿De dónde llegan?</h3><div id="webCanales"></div></div>
+          <div class="consola-card"><h3>Páginas más vistas</h3><div id="webPaginas"></div></div>
+          <div class="consola-card"><h3>Botones de WhatsApp</h3><div id="webBotones"></div></div>
+          <div class="consola-card"><h3>Campañas y sitios que te enlazan</h3><div id="webCampanas"></div>
+            <p class="consola-nota">Los flyers y pendones llevan <code>?o=flyer</code> / <code>?o=pendon</code> en su QR: aquí ves cuánta gente entró por cada uno.</p></div>
+        </div>
+        <p class="consola-nota" style="margin-top:14px;">Medición propia, sin cookies: cada pestaña abierta cuenta como un visitante. Para ver <b>qué buscan en Google</b> antes de llegar, conecta el sitio a <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console</a> (el dominio ya está verificado).</p>
+      </div><!-- /fundadorTabWeb -->
+
+      <!-- CONSOLA · CURSOS: la edición activa y sus inscripciones.
+           Datos: curso_ediciones / curso_inscripciones (sql/curso_inscripciones.sql).
+           Aprobar/Rechazar abre la misma página de n8n que los enlaces de Telegram. -->
+      <div id="fundadorTabCursos" hidden>
+        <section class="kpi-row">
+          <div class="kpi"><div class="kpi-head"><span class="label">Inscritos confirmados</span><span class="kpi-icon success"><i data-lucide="user-check"></i></span></div><div class="kpi-value" id="curKpiOk">—</div><div class="kpi-sub"><span class="meta" id="curKpiOkSub">pagos aprobados</span></div></div>
+          <div class="kpi"><div class="kpi-head"><span class="label">Por verificar</span><span class="kpi-icon"><i data-lucide="hourglass"></i></span></div><div class="kpi-value" id="curKpiPend">—</div><div class="kpi-sub"><span class="meta">revisa el banco o Binance</span></div></div>
+          <div class="kpi"><div class="kpi-head"><span class="label">Recaudado</span><span class="kpi-icon"><i data-lucide="wallet"></i></span></div><div class="kpi-value" id="curKpiUsd">—</div><div class="kpi-sub"><span class="meta">de los aprobados</span></div></div>
+          <div class="kpi"><div class="kpi-head"><span class="label">Precio de hoy</span><span class="kpi-icon"><i data-lucide="tag"></i></span></div><div class="kpi-value" id="curKpiPrecio">—</div><div class="kpi-sub"><span class="meta" id="curKpiPrecioSub">—</span></div></div>
+        </section>
+        <div class="consola-card" style="margin-bottom:18px;">
+          <h3>Edición activa <span id="curEdId" style="font-weight:400;color:var(--fg-muted);font-size:.85rem;"></span></h3>
+          <form id="curEdForm" class="consola-form">
+            <label>Nombre<input name="nombre"></label>
+            <label>Fecha del curso<input name="fecha" type="date"></label>
+            <label>Horario<input name="hora"></label>
+            <label>Lugar<input name="lugar" placeholder="Por confirmar"></label>
+            <label>Preventa hasta<input name="preventa_hasta" type="date"></label>
+            <label>Precio ($)<input name="precio" type="number" step="0.01" min="0"></label>
+            <label>Preventa ($)<input name="precio_preventa" type="number" step="0.01" min="0"></label>
+            <label>Clientes de la firma ($)<input name="precio_cliente" type="number" step="0.01" min="0"></label>
+            <label class="ancho">Enlace del grupo de WhatsApp<input name="grupo_whatsapp" placeholder="https://chat.whatsapp.com/…"></label>
+            <div class="ancho consola-acciones">
+              <button type="submit" class="btn btn-primary"><i data-lucide="save"></i> Guardar</button>
+              <a class="btn btn-ghost" href="https://digiaccount.io/curso/" target="_blank" rel="noopener"><i data-lucide="external-link"></i> Ver la landing</a>
+              <span class="consola-nota" style="margin:0;">La landing y los correos toman estos datos al instante.</span>
+            </div>
+          </form>
+        </div>
+        <div class="data-table-wrap">
+          <div class="table-toolbar">
+            <label class="quick-search"><i data-lucide="search"></i><input type="text" id="curSearch" placeholder="Buscar nombre, correo, referencia…"></label>
+            <div class="ter-filters" id="curFiltros">
+              <button class="filter-chip active" data-f="todos">Todas</button>
+              <button class="filter-chip" data-f="pendiente">Por verificar</button>
+              <button class="filter-chip" data-f="aprobado">Aprobadas</button>
+              <button class="filter-chip" data-f="rechazado">Rechazadas</button>
+            </div>
+            <button class="btn btn-ghost" id="curExportBtn"><i data-lucide="download"></i> Exportar CSV</button>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" style="min-width:1100px;">
+              <thead><tr><th>#</th><th>Fecha</th><th>Participante</th><th>Contacto</th><th class="num">Monto</th><th>Pago</th><th>Origen</th><th>Estado</th><th></th></tr></thead>
+              <tbody id="curBody"><!-- por JS --></tbody>
+            </table>
+          </div>
+          <div class="table-footer"><div class="count">Mostrando <strong id="curShown">0</strong> inscripciones</div></div>
+        </div>
+      </div><!-- /fundadorTabCursos -->
+
     </section><!-- /view-fundador -->
 
     <!-- ===================== PLANES Y PRECIOS ===================== -->
@@ -5260,6 +5342,7 @@
 <script src="assets/importador.js"></script>
 <script src="assets/conciliacion.js"></script>
 <script src="assets/resumenes.js"></script>
+<script src="assets/consola.js"></script>
 <!-- El registro del Service Worker se hace al final de assets/app.js
      (se movió allí para poder aplicar una CSP estricta sin scripts inline) -->
 </body>

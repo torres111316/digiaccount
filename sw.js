@@ -20,7 +20,7 @@
    queda atascado en una versión vieja (en el teléfono no hay Ctrl+Shift+R). */
 /* Sube de número en cada cambio de estos archivos: es lo que hace que el
    navegador se traiga la versión nueva en vez de servir la del caché. */
-const CACHE = 'digiaccount-v201';
+const CACHE = 'digiaccount-v202';
 const ASSETS = [
   './',
   './index.html',
@@ -31,6 +31,7 @@ const ASSETS = [
   './assets/supabase-init.js',
   './assets/core.js',
   './assets/app.js',
+  './assets/consola.js',
   './assets/retenciones.js',
   './assets/tesoreria.js',
   './assets/facturas.js',
