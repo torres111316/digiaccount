@@ -559,14 +559,16 @@
   const navItems = document.querySelectorAll('.nav-item[data-view]');
   const breadcrumbHere = document.getElementById('breadcrumbHere');
 
+  // A dónde vuelve una vista que no corresponde: el fundador a su consola, los demás al Dashboard.
+  const _inicio = () => (window.__ES_FUNDADOR ? ['fundador', 'Panel del Fundador'] : ['dashboard', 'Dashboard Central']);
   function showView(viewId, title) {
     // Defensa: el Panel del Fundador solo para el super-admin (aunque la data ya
     // está protegida por RLS, no debe ni mostrarse la vista a otros).
     if (viewId === 'fundador' && !window.__ES_FUNDADOR) { viewId = 'dashboard'; title = 'Dashboard Central'; }
     // Defensa por ROL: si el rol del usuario no incluye esta vista, vuelve al Dashboard
     // (el menú ya la oculta; esto cubre atajos, enlaces internos y URLs a mano).
-    if (window.__rolPermiteVista && !window.__rolPermiteVista(viewId)) { viewId = 'dashboard'; title = 'Dashboard Central'; }
-    if (window.__planPermiteVista && !window.__planPermiteVista(viewId)) { viewId = 'dashboard'; title = 'Dashboard Central'; }
+    if (window.__rolPermiteVista && !window.__rolPermiteVista(viewId)) { [viewId, title] = _inicio(); }
+    if (window.__planPermiteVista && !window.__planPermiteVista(viewId)) { [viewId, title] = _inicio(); }
     views.forEach((v) => (v.dataset.active = v.id === 'view-' + viewId ? 'true' : 'false'));
     navItems.forEach((n) => (n.dataset.active = n.dataset.view === viewId ? 'true' : 'false'));
     if (title && breadcrumbHere) breadcrumbHere.textContent = title;
@@ -741,6 +743,10 @@
      dirección no trae vista —o trae una que no existe— no hace nada y queda
      la que el HTML marcó como activa. */
   window.__abrirRutaInicial = function () {
+    // El fundador entra directo a su consola (el HTML deja marcado el Dashboard).
+    if (window.__ES_FUNDADOR && !(window.location.hash || '').replace(/^#\/?/, '').trim()) {
+      showView('fundador', 'Panel del Fundador'); _sincronizarRuta('fundador'); return;
+    }
     if (!_abrirDesdeRuta()) {
       // Sin vista en la dirección: se anota la que está abierta, para que el
       // primer clic del menú tenga a dónde volver con el botón atrás.
@@ -9463,7 +9469,9 @@
 
     const PANELS = { cuentas: panelCuentas, contactos: panelContactos,
                      cobros: document.getElementById('fundadorTabCobros'),
-                     socios: document.getElementById('fundadorTabSocios') };
+                     socios: document.getElementById('fundadorTabSocios'),
+                     web: document.getElementById('fundadorTabWeb'),
+                     cursos: document.getElementById('fundadorTabCursos') };
     tabs.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       tabs.querySelectorAll('button').forEach((x) => (x.dataset.active = x === b ? 'true' : 'false'));
       const tab = b.dataset.tab;
@@ -9474,6 +9482,8 @@
       if (tab === 'contactos') { render(); if (window.cargarContactos) window.cargarContactos(); }
       if (tab === 'cobros') { if (window.__renderPagos) window.__renderPagos(); if (window.cargarPagos) window.cargarPagos(); }
       if (tab === 'socios') { try { if (window.cargarSociosFundador) window.cargarSociosFundador(); } catch (e) { console.warn('[Socios]', e); } }
+      if (tab === 'web') { try { if (window.cargarWebFundador) window.cargarWebFundador(); } catch (e) { console.warn('[Web]', e); } }
+      if (tab === 'cursos') { try { if (window.cargarCursosFundador) window.cargarCursosFundador(); } catch (e) { console.warn('[Cursos]', e); } }
     }));
 
     document.getElementById('leadsFiltros').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
@@ -11829,13 +11839,18 @@
     // null = todas las vistas (según el plan). Las demás listas son cerradas.
     const ROL_VISTAS = {
       admin: null,
+      /* CONSOLA DEL FUNDADOR (21/11/2026, pedido de Luis): la cuenta de fundador
+         administra la plataforma, no lleva libros. Sin ventas, contabilidad, etc.:
+         eso lo hace cada cuenta (su firma la lleva con su propio usuario).
+         Solo aplica al usuario fundador; no toca ninguna otra cuenta ni sus datos. */
+      fundador: ['fundador'],
       gerente: ['dashboard', 'ventas', 'compras', 'tesoreria', 'inventario', 'nomina', 'terceros', 'contabilidad', 'fiscal', 'agentes'],
       contador: ['dashboard', 'tesoreria', 'terceros', 'contabilidad', 'fiscal', 'nomina'],
       operador: ['dashboard', 'ventas', 'tesoreria', 'inventario', 'terceros'],
       lectura: ['dashboard', 'ventas', 'compras', 'tesoreria', 'inventario', 'nomina', 'terceros', 'contabilidad', 'fiscal'],
     };
     window.__rolActual = function () {
-      if (window.__ES_FUNDADOR) return 'admin';
+      if (window.__ES_FUNDADOR) return 'fundador';
       const r = String((window.__PERFIL && window.__PERFIL.rol) || 'admin').toLowerCase();
       // Rol desconocido o antiguo ('Administrador') → admin: los dueños de cuenta
       // existentes se crearon antes de los roles y no deben perder acceso.
@@ -11847,6 +11862,7 @@
     };
     window.aplicarRol = function () {
       const esAdmin = !ROL_VISTAS[window.__rolActual()];
+      const esFundador = window.__rolActual() === 'fundador';
       document.querySelectorAll('.nav-item[data-view]').forEach((item) => {
         const v = item.dataset.view;
         if (v === 'fundador') return; // lo gobierna __ES_FUNDADOR
@@ -11863,7 +11879,11 @@
       });
       // Botón de ajustes del pie (abre Usuarios y Roles): solo admin
       const cfgBtn = document.getElementById('sidebarSettingsBtn');
-      if (cfgBtn) cfgBtn.style.display = esAdmin ? '' : 'none';
+      // (el fundador también: ahí está su Cerrar sesión)
+      if (cfgBtn) cfgBtn.style.display = (esAdmin || esFundador) ? '' : 'none';
+      // La consola del fundador no trabaja sobre una empresa: sin selector de empresas.
+      const entSw = document.getElementById('entitySwitcher');
+      if (entSw) entSw.style.display = esFundador ? 'none' : '';
     };
   })();
 
