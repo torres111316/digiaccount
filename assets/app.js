@@ -12002,9 +12002,11 @@
         const txt = document.getElementById('updateBarTxt');
         const btn = document.getElementById('updateBarBtn');
         let esperando = null;
+        let actualizando = false;   // ya se pulso «Actualizar»: no volver a mostrar el boton
 
         function ofrecer(sw) {
           esperando = sw;
+          if (actualizando) return;
           if (txt) txt.textContent = 'Hay una versión nueva de DigiAccount.';
           if (btn) btn.hidden = false;
           if (bar) bar.hidden = false;
@@ -12041,12 +12043,40 @@
            El reloj se queda solo como red de seguridad, y a diez segundos:
            si por lo que sea `controllerchange` no llega nunca, la app no se
            queda con el aviso escondido y sin recargar. */
+        /* UN CLIC = LA ULTIMA VERSION, NO LA QUE QUEDO ESPERANDO.
+
+           La version «en espera» puede ser vieja: la que el telefono se bajo
+           la ultima vez que se abrio la app. Si desde entonces salieron otras,
+           pulsar «Actualizar» activaba esa vieja, recargaba, el telefono
+           encontraba la nueva… y el aviso salia otra vez. Crisbelys lo veia
+           a cada rato.
+
+           Ahora, al pulsar, primero se le pregunta al servidor por la mas
+           reciente y se espera a que termine de bajarse; recien entonces se
+           activa la que este esperando, que ya es esa. Si no hay red o tarda
+           demasiado, se activa la que habia: mejor eso que quedarse sin
+           actualizar. */
+        function esperarQueTermineDeBajar() {
+          return new Promise(function (listo) {
+            const bajando = reg.installing;
+            if (!bajando) { listo(); return; }
+            const limite = setTimeout(listo, 20000);
+            bajando.addEventListener('statechange', function () {
+              if (bajando.state === 'installed' || bajando.state === 'redundant') { clearTimeout(limite); listo(); }
+            });
+          });
+        }
         if (btn) btn.addEventListener('click', function () {
-          if (bar) bar.hidden = true;
-          if (txt) txt.textContent = 'Actualizando…';
-          if (!esperando) { window.location.reload(); return; }
-          try { esperando.postMessage({ tipo: 'ACTIVAR_YA' }); } catch (e) {}
-          setTimeout(function () { if (!recargado) { recargado = true; window.location.reload(); } }, 10000);
+          if (actualizando) return; actualizando = true;
+          btn.hidden = true;
+          if (txt) txt.textContent = 'Buscando la versión más reciente…';
+          reg.update().catch(function () {}).then(esperarQueTermineDeBajar).then(function () {
+            const ultima = reg.waiting || esperando;
+            if (txt) txt.textContent = 'Actualizando…';
+            if (!ultima) { window.location.reload(); return; }
+            try { ultima.postMessage({ tipo: 'ACTIVAR_YA' }); } catch (e) {}
+            setTimeout(function () { if (!recargado) { recargado = true; window.location.reload(); } }, 10000);
+          });
         });
 
         // Cuando el SW nuevo toma el control, recargar una sola vez
