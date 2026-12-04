@@ -1674,5 +1674,22 @@ ok('I1: la pantalla y «Cerrar mes» limpian lo que el módulo retiró', /rpc\('
 ok('M2: el pedido de quitar muestra el asiento que se va a quitar', /from\('asientos'\)\.select\('id,lineas'\)\.in\('id', ids\)/.test(_res16), true);
 ok('M3: la depreciación y la revaluación no se descartan', /!\/\^\(depreciacion\|revaluacion\)\$\/\.test\(b\.origen_tabla/.test(_res16), true);
 
+/* -- EL AGENTE OCR REGISTRA AL PROVEEDOR QUE NO EXISTE ----------------------- */
+bloque('OCR de compras: el proveedor que no está en Terceros');
+eval(tramo('    const TIPO_POR_LETRA = {', '    async function leerRifTercero() {').replace(/^(\s*)const /gm, '$1var '));
+var _terOcr = [
+  { id: 't1', nombre: 'DISTRIBUIDORA EL SOL, C.A.', rif: 'J-12345678-9', cli: false, prov: true },
+  { id: 't2', nombre: 'COMERCIAL LUNA', rif: 'J305551112', cli: true, prov: false },
+];
+ok('RIF mal leído: no crea nada', decidirProveedorOcr(_terOcr, { proveedor: 'X', rif: 'J-1234' }).accion, 'rif_invalido');
+ok('sin nombre de proveedor: no crea nada', decidirProveedorOcr(_terOcr, { proveedor: '  ', rif: 'J-40000000-1' }).accion, 'sin_nombre');
+ok('ya es proveedor aunque el RIF venga con guiones distintos', decidirProveedorOcr(_terOcr, { proveedor: 'EL SOL', rif: 'j 12345678 9' }).accion + '/' + decidirProveedorOcr(_terOcr, { proveedor: 'EL SOL', rif: 'J123456789' }).tercero.id, 'ya_existe/t1');
+ok('existe solo como cliente: se le marca proveedor', JSON.stringify((function (d) { return [d.accion, d.tercero.id]; })(decidirProveedorOcr(_terOcr, { proveedor: 'LUNA', rif: 'J-30555111-2' }))), '["marcar_proveedor","t2"]');
+ok('nuevo: se crea como proveedor con los datos de la factura', JSON.stringify(decidirProveedorOcr(_terOcr, { proveedor: ' inversiones  yexi, c.a. ', rif: 'V-12.345.678' })),
+  JSON.stringify({ accion: 'crear', fila: { rif: 'V12345678', nombre: 'INVERSIONES YEXI, C.A.', tipo_persona: 'Persona natural · Venezolano (V)', es_cliente: false, es_proveedor: true, condicion_fiscal: 'Contribuyente ordinario', agente_retencion: false } }));
+var _appOcr = _leer('assets/app.js');
+ok('la compra llama al registro del proveedor después de leer la factura', /await window\.__registrarProveedorOcr\(\{ proveedor: d\.proveedor, rif: d\.rif \}\)/.test(_appOcr), true);
+ok('el proveedor creado entra a la lista del formulario', /terceros\.push\(\{ nombre: rp\.tercero\.nombre, rif: rp\.tercero\.rif, cli: rp\.tercero\.cli, prov: true \}\)/.test(_appOcr), true);
+
 console.log('\n' + (fallas ? 'HAY ' + fallas + ' FALLA(S) de ' + total : 'TODO OK · ' + total + ' comprobaciones'));
 process.exit(fallas ? 1 : 0);

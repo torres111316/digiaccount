@@ -5956,6 +5956,22 @@
             if (d.concepto && CONCEPTO_ISLR[d.concepto]) {
               setTimeout(() => toast('💡 Factura de ' + CONCEPTO_ISLR[d.concepto] + ': recuerda generar también la RETENCIÓN DE ISLR (además de la de IVA) en Fiscal → Retenciones ISLR', 'info'), 1200);
             }
+            /* El proveedor: si no está en Terceros, el agente lo registra con
+               los datos de la factura (o le marca el rol, si era cliente).
+               Ver `decidirProveedorOcr` en terceros.js. */
+            if (window.__registrarProveedorOcr) {
+              const rp = await window.__registrarProveedorOcr({ proveedor: d.proveedor, rif: d.rif });
+              if (rp.tercero) {
+                // El nombre y el RIF como quedaron en Terceros: así el libro y la ficha dicen lo mismo.
+                setV('nombre', rp.tercero.nombre);
+                setV('rif', rp.tercero.rif);
+                if (!terceros.some((t) => t.rif === rp.tercero.rif)) terceros.push({ nombre: rp.tercero.nombre, rif: rp.tercero.rif, cli: rp.tercero.cli, prov: true });
+              }
+              if (rp.accion === 'crear') toast('✓ Proveedor «' + rp.tercero.nombre + '» registrado en Terceros', 'success');
+              else if (rp.accion === 'marcar_proveedor') toast('✓ «' + rp.tercero.nombre + '» ya estaba como cliente: ahora también es proveedor', 'success');
+              else if (rp.accion === 'rif_invalido') toast('El RIF leído («' + (d.rif || '') + '») no parece válido: revísalo. El proveedor no se registró.', 'error');
+              else if (rp.accion === 'error') toast('No se pudo registrar el proveedor: ' + rp.error + ' — créalo con F2', 'error');
+            }
           });
           // Autocompletado en los dos sentidos + F2 para crear el que falta.
           montarCampoTercero(body, { lista: terceros, esCompra: esCompra });
