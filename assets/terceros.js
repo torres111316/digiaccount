@@ -307,6 +307,38 @@
     // Getter para que otros módulos (Fiscal) ofrezcan los terceros como autocompletado
     window.__getTerceros = () => DB.map((t) => ({ id: t._id, nombre: t.nombre, rif: t.rif, cli: t.cli, prov: t.prov, fiscal: t.fiscal, tel: t.tel }));
 
+    /* Aplica lo que decide `decidirProveedorOcr`: crea el proveedor o le
+       marca el rol. Devuelve { accion, tercero } o { accion: 'error', error }.
+       Se mira la lista COMPLETA (`DB`) y no la del formulario de compras,
+       que solo trae proveedores: un cliente con ese RIF no aparece allí y se
+       crearía dos veces. */
+    window.__registrarProveedorOcr = async function (leido) {
+      if (!window.sb || !window.__CUENTA_ID) return { accion: 'error', error: 'no hay sesión activa' };
+      const d = decidirProveedorOcr(window.__getTerceros(), leido);
+      if (d.accion === 'marcar_proveedor') {
+        const { error } = await window.sb.from('terceros').update({ es_proveedor: true }).eq('id', d.tercero.id);
+        if (error) return { accion: 'error', error: error.message };
+        const t = DB.find((x) => x._id === d.tercero.id);
+        if (t) t.prov = true;
+        render(); updateKPIs();
+        return { accion: d.accion, tercero: Object.assign({}, d.tercero, { prov: true }) };
+      }
+      if (d.accion !== 'crear') return d;
+      const { data, error } = await window.sb.from('terceros')
+        .insert(Object.assign({ cuenta_id: window.__CUENTA_ID }, d.fila)).select('*').single();
+      if (error) {
+        /* El índice único de la base (un RIF por cuenta) chocó: alguien lo
+           creó mientras tanto, en otra pestaña o en otro equipo. No es un
+           error para el usuario: se recarga la lista y ya está. */
+        if (error.code === '23505') { await cargarTerceros(); return { accion: 'ya_existe' }; }
+        return { accion: 'error', error: error.message };
+      }
+      const nuevo = fromRow(data);
+      DB.push(nuevo);
+      render(); updateKPIs();
+      return { accion: 'crear', tercero: { id: nuevo._id, nombre: nuevo.nombre, rif: nuevo.rif, cli: nuevo.cli, prov: nuevo.prov } };
+    };
+
     // ---- Filtros y búsqueda ----
     document.getElementById('tercerosFilters').querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () => {
@@ -367,6 +399,33 @@
       if (terRifFile) terRifFile.value = '';
     }
     const TIPO_POR_LETRA = { J: 'Persona jurídica (J)', V: 'Persona natural · Venezolano (V)', E: 'Persona natural · Extranjero (E)', G: 'Ente gubernamental (G)', P: 'Pasaporte (P)', C: 'Consejo comunal (C)' };
+
+    /* EL PROVEEDOR QUE TRAE LA FACTURA Y NO ESTÁ EN TERCEROS.
+
+       El agente OCR leía bien la factura de compra —nombre, RIF, montos—,
+       pero si el proveedor no existía había que salir a crearlo a mano, con
+       la factura que ya traía sus datos en la mano. Esto decide qué hacer;
+       `__registrarProveedorOcr`, más abajo, lo hace.
+
+       Un RIF que no tiene forma de RIF no crea nada: mejor pedir que se
+       revise que llenar Terceros con lo que la IA leyó mal. */
+    function decidirProveedorOcr(lista, leido) {
+      const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const rif = norm(leido && leido.rif);
+      if (!/^[VEJGPC]\d{8,9}$/.test(rif)) return { accion: 'rif_invalido' };
+      const nombre = String((leido && leido.proveedor) || '').trim().replace(/\s+/g, ' ').toUpperCase();
+      if (!nombre) return { accion: 'sin_nombre' };
+      const t = (lista || []).find((x) => norm(x.rif) === rif);
+      if (t) return { accion: t.prov ? 'ya_existe' : 'marcar_proveedor', tercero: t };
+      return {
+        accion: 'crear',
+        fila: {
+          rif: rif, nombre: nombre, tipo_persona: TIPO_POR_LETRA[rif.charAt(0)],
+          es_cliente: false, es_proveedor: true,
+          condicion_fiscal: 'Contribuyente ordinario', agente_retencion: false,
+        },
+      };
+    }
     async function leerRifTercero() {
       const file = terRifFile && terRifFile.files && terRifFile.files[0];
       if (!file || !window.__ocrRif) return;
