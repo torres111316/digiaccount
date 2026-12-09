@@ -1,4 +1,4 @@
-﻿/* =========================================================
+/* =========================================================
    DigiAccount ERP — App (Dashboard Central + Módulo Fiscal)
    HTML/CSS/JS puro · sin dependencias de framework
    ========================================================= */
@@ -204,6 +204,7 @@
              enciende el fundador cuando esa empresa tiene su autorización del
              SENIAT, nunca el cliente por su cuenta. */
           modo_doc: opt.dataset.modoDoc || 'recibo',
+          medioEmision: opt.dataset.medio || 'forma-libre',
           autorizacionSeniat: opt.dataset.autorizacion || '',
           declaraDpp: opt.dataset.dpp !== 'false', // emprendimientos NO declaran Protección a las Pensiones
           firmaEmpresa: opt.dataset.firma || '',
@@ -340,7 +341,7 @@
     if (!window.sb || !dd || !addBtn) return;
     // SOLO las empresas de MI cuenta: sin este filtro, el fundador (superadmin,
     // que por RLS ve todo) veía en su selector las empresas de TODOS los clientes.
-    let q = window.sb.from('empresas').select('id, nombre, rif, condicion_fiscal, fiscal_activo, firma_empresa, direccion, telefono, representante, representante_ci, representante_cargo, registro_mercantil, ciudad, modo_doc, autorizada_desde, autorizacion_seniat');
+    let q = window.sb.from('empresas').select('id, nombre, rif, condicion_fiscal, fiscal_activo, firma_empresa, direccion, telefono, representante, representante_ci, representante_cargo, registro_mercantil, ciudad, modo_doc, medio_emision, autorizada_desde, autorizacion_seniat');
     if (window.__CUENTA_ID) q = q.eq('cuenta_id', window.__CUENTA_ID);
     let { data, error } = await q.order('nombre');
     if (error) { console.warn('[DigiAccount] No se pudieron cargar las empresas:', error.message); return; }
@@ -397,6 +398,7 @@
       opt.dataset.fiscal = String(!!emp.fiscal_activo);
       opt.dataset.dpp = String(emp.declara_dpp !== false); // emprendimientos: exentos de Protección a las Pensiones
       opt.dataset.modoDoc = emp.modo_doc || 'recibo';
+      opt.dataset.medio = emp.medio_emision || 'forma-libre';
       opt.dataset.autorizacion = emp.autorizacion_seniat || '';
       if (emp.firma_empresa) opt.dataset.firma = emp.firma_empresa;
       if (emp.direccion) opt.dataset.direccion = emp.direccion;
@@ -509,6 +511,11 @@
         { name: 'rif', label: 'RIF', value: emp.rif || '', placeholder: 'J-12345678-9' },
         { name: 'cond', label: 'Condición fiscal · si la cambias, te pregunto desde qué período', type: 'select', options: ['ordinario', 'formal', 'especial'], value: _normCond(emp.condicion_fiscal) },
         { name: 'condHist', label: ' ', col: 2, type: 'static', html: _historialCondicionHtml(emp.id) },
+        { name: 'medioEmision', label: 'Medio de emisión (Libro de Ventas)', col: 2, type: 'select',
+          options: [{ value: 'forma-libre', label: 'Forma libre (imprenta) · por facturas' },
+                    { value: 'electronica', label: 'Factura electrónica · por facturas' },
+                    { value: 'maquina-fiscal', label: 'Máquina fiscal · habilita Reportes Z en Libro de Ventas' }],
+          value: emp.medio_emision || 'forma-libre' },
         ...(modoRes === null ? [] : [{ name: 'contabModo', label: 'Contabilidad', col: 2, type: 'select',
           options: [{ value: 'resumen', label: 'Reviso y apruebo: resumen por período, y los módulos (Fiscal, nómina, activos…) me proponen el asiento' },
                     { value: 'documento', label: 'Automática: un asiento por cada factura, retención y movimiento de los módulos' }],
@@ -533,10 +540,16 @@
         if (modoCambia && !confirm(v.contabModo === 'resumen'
           ? 'Desde ahora las facturas y retenciones de esta empresa NO llevan asiento propio: se contabilizan en un resumen por período, en Contabilidad › Por contabilizar.\n\nLas que ya tienen asiento lo conservan (no se suman dos veces). ¿Continuar?'
           : 'Desde ahora cada factura y retención que se cargue o se edite lleva su propio asiento. ¿Continuar?')) return 'Sin cambios en la forma de contabilizar.';
-        window.sb.from('empresas').update({ ...(modoCambia ? { contab_resumen: v.contabModo === 'resumen' } : {}), nombre: v.nombre.trim(), rif: v.rif.trim(), condicion_fiscal: condCambia ? emp.condicion_fiscal : v.cond, direccion: (v.direccion || '').trim() || null, telefono: (v.telefono || '').trim() || null,
+        window.sb.from('empresas').update({ ...(modoCambia ? { contab_resumen: v.contabModo === 'resumen' } : {}), nombre: v.nombre.trim(), rif: v.rif.trim(), condicion_fiscal: condCambia ? emp.condicion_fiscal : v.cond, medio_emision: v.medioEmision || emp.medio_emision || 'forma-libre', direccion: (v.direccion || '').trim() || null, telefono: (v.telefono || '').trim() || null,
             ciudad: (v.ciudad || '').trim() || null, registro_mercantil: (v.registroMercantil || '').trim() || null, representante: (v.representante || '').trim() || null, representante_ci: (v.representanteCi || '').trim() || null, representante_cargo: (v.representanteCargo || '').trim() || null })
           .eq('id', emp.id).then(({ error }) => {
             if (error) { if (window.toast) window.toast('No se pudo guardar: ' + error.message, 'error'); return; }
+            if (window.__EMPRESA_ACTIVA && window.__EMPRESA_ACTIVA.id === emp.id) {
+              const medioNuevo = v.medioEmision || emp.medio_emision || 'forma-libre';
+              window.__EMPRESA_ACTIVA.medioEmision = medioNuevo;
+              window.medioEmision = medioNuevo;
+              if (window.__revisarUsaMaquina) window.__revisarUsaMaquina(true);
+            }
             if (window.toast) window.toast(condCambia ? 'Datos guardados · ahora elige desde cuándo cambia la condición' : 'Empresa actualizada ✓', 'success');
             cargarEmpresas();
             if (modoCambia && window.cargarPorContabilizar) window.cargarPorContabilizar();
@@ -1190,6 +1203,27 @@
       views.forEach((v) => (v.hidden = v.dataset.ventasmode !== mode));
       drawIcons();
     }));
+    // Botón directo para activar el modo de Reportes Z en empresas que aún no lo tienen
+    const actBtn = document.getElementById('activarMaquinaBtn');
+    if (actBtn) actBtn.addEventListener('click', async () => {
+      const emp = window.__EMPRESA_ACTIVA || {};
+      if (!emp.id || !window.sb) { if (window.toast) window.toast('Elige primero una empresa activa.', 'info'); return; }
+      actBtn.disabled = true;
+      const { error } = await window.sb.from('empresas').update({ medio_emision: 'maquina-fiscal' }).eq('id', emp.id);
+      actBtn.disabled = false;
+      if (error) { if (window.toast) window.toast('No se pudo habilitar máquina fiscal: ' + error.message, 'error'); return; }
+      emp.medioEmision = 'maquina-fiscal';
+      window.medioEmision = 'maquina-fiscal';
+      if (window.__EMPRESA_PREFS) window.__EMPRESA_PREFS.medio = 'maquina-fiscal';
+      const opt = document.querySelector('.entity-option[data-empresa-id="' + emp.id + '"]');
+      if (opt) opt.dataset.medio = 'maquina-fiscal';
+      const cfgM = document.getElementById('cfgMedio');
+      if (cfgM) cfgM.value = 'maquina-fiscal';
+      if (window.__revisarUsaMaquina) await window.__revisarUsaMaquina(true);
+      const bMaq = nav.querySelector('button[data-vmode="maquina"]');
+      if (bMaq) bMaq.click();
+      if (window.toast) window.toast('Formato "Por máquina fiscal" habilitado para ' + (emp.n || 'esta empresa') + ' ✓', 'success');
+    });
   })();
 
   /* =========================================================
@@ -5610,6 +5644,8 @@
               return;
             }
             if (window.__invalidarArrastres) window.__invalidarArrastres();
+            _usaMaquina = true;
+            _usaMaquinaDe = window.__EMPRESA_ACTIVA.id;
             cargarLibroFiscal('venta');
             toast(M.total > 0
               ? 'Reporte Z ' + v.numeroZ + ' registrado · Bs ' + fmtF(M.total)
@@ -6589,39 +6625,45 @@
 
        La pestaña se esconde cuando la empresa no vende así, para no ofrecer
        una vista que siempre estaría vacía. */
-    /* Si la empresa vende por máquina fiscal, en cualquier período. Se
-       consulta una vez por empresa y con una sola fila: solo hace falta saber
-       si existe alguna, no cuántas. */
+    /* Si la empresa vende por máquina fiscal: por su medio de emisión
+       configurado ('maquina-fiscal'), o porque ya tiene reportes Z cargados
+       en cualquier período. Se vuelve a evaluar si `forzar` es verdadero
+       (cuando el usuario cambia la configuración de la empresa). */
     let _usaMaquina = false;
     let _usaMaquinaDe = '';
-    async function revisarUsaMaquina() {
+    async function revisarUsaMaquina(forzar) {
       const emp = window.__EMPRESA_ACTIVA || {};
-      if (!emp.id || _usaMaquinaDe === emp.id) return;
+      if (!emp.id || (!forzar && _usaMaquinaDe === emp.id)) return;
       _usaMaquinaDe = emp.id;
-      _usaMaquina = false;
+      _usaMaquina = emp.medioEmision === 'maquina-fiscal';
+      if (_usaMaquina) {
+        if (window.__libroData) pintarMaquina((window.__libroData.venta || []).filter((r) => r.numero_zeta));
+        else pintarMaquina([]);
+        return;
+      }
       if (!window.sb) return;
       const { data } = await window.sb.from('libro_fiscal')
         .select('id').eq('empresa_id', emp.id).not('numero_zeta', 'is', null).limit(1);
       _usaMaquina = !!(data && data.length);
       if (window.__libroData) pintarMaquina((window.__libroData.venta || []).filter((r) => r.numero_zeta));
+      else pintarMaquina([]);
     }
 
     function pintarMaquina(filas) {
       const vista = document.querySelector('.ventas-view[data-ventasmode="maquina"]');
       const nav = document.getElementById('ventasModeNav');
       const btn = nav && nav.querySelector('button[data-vmode="maquina"]');
+      const actBtn = document.getElementById('activarMaquinaBtn');
       const hay = (filas || []).length > 0;
-      /* La pestaña se muestra si la empresa usa máquina fiscal, aunque el
-         período que se está mirando no tenga reportes todavía.
-
-         Antes se escondía cuando el período venía vacío, y eso creaba un
-         callejón: para cargar el PRIMER reporte Z de un mes había que entrar
-         a la sección, pero la sección no aparecía hasta que hubiera uno
-         cargado. Radian tiene 240 y ninguno se pudo registrar desde aquí. */
-      if (btn) btn.hidden = !(hay || _usaMaquina);
+      const mostrarMaq = hay || _usaMaquina;
+      /* La pestaña se muestra si la empresa usa máquina fiscal (por su
+         configuración o por reportes ya cargados), aunque el período que se
+         está mirando no tenga reportes todavía. */
+      if (btn) btn.hidden = !mostrarMaq;
+      if (actBtn) actBtn.hidden = mostrarMaq;
       // Si estaba mirando la vista de máquina y cambia a una empresa que no
       // vende así, se la devuelve a facturas en vez de dejarla en blanco.
-      if (!hay && vista && !vista.hidden && nav) {
+      if (!mostrarMaq && vista && !vista.hidden && nav) {
         const bf = nav.querySelector('button[data-vmode="facturas"]');
         if (bf) bf.click();
       }
@@ -7059,6 +7101,8 @@
             if (error) { toast('No se pudo eliminar: ' + error.message, 'error'); return; }
             if (cerrar) cerrar();
             if (window.__invalidarArrastres) window.__invalidarArrastres();
+            _usaMaquina = true;
+            _usaMaquinaDe = window.__EMPRESA_ACTIVA.id;
             cargarLibroFiscal('venta');
             toast('Reporte Z ' + (r.numero_zeta || '') + ' eliminado', 'success');
           });
@@ -7105,6 +7149,8 @@
               return;
             }
             if (window.__invalidarArrastres) window.__invalidarArrastres();
+            _usaMaquina = true;
+            _usaMaquinaDe = window.__EMPRESA_ACTIVA.id;
             cargarLibroFiscal('venta');
             toast('Reporte Z ' + v.numeroZ + ' actualizado · Bs ' + fmtF(M.total), 'success');
           });
@@ -10162,6 +10208,10 @@
         fuenteTasa: data.fuente_tasa || 'bcv',
       };
       window.medioEmision = window.__EMPRESA_PREFS.medio;
+      if (window.__EMPRESA_ACTIVA && window.__EMPRESA_ACTIVA.id === emp.id) {
+        window.__EMPRESA_ACTIVA.medioEmision = window.__EMPRESA_PREFS.medio;
+        if (window.__revisarUsaMaquina) window.__revisarUsaMaquina(true);
+      }
       aplicarPeriodoIva(data.condicion_fiscal);
       await pintarProximoNumero();
       pintarTasa();
@@ -10302,6 +10352,10 @@
 
       // Se refresca lo que depende de la empresa: nombre, selector y el cuadro
       // de ISLR, que cambia si cambió la condición fiscal.
+      emp.medioEmision = fila.medio_emision;
+      window.medioEmision = fila.medio_emision;
+      if (window.__EMPRESA_PREFS) window.__EMPRESA_PREFS.medio = fila.medio_emision;
+      if (window.__revisarUsaMaquina) window.__revisarUsaMaquina(true);
       const nom = $c('cfgEmpresaNombre');
       if (nom) nom.textContent = razon;
       if (window.cargarEmpresas) window.cargarEmpresas();
@@ -11533,9 +11587,11 @@
       const v = (id) => (document.getElementById(id).value || '—');
       const obs = [...scrim.querySelectorAll('.oblig-check[data-on="true"]')].map((o) => o.dataset.ob).join(', ') || 'Ninguna';
       const actLabel = { comercial: 'Comercial', manufactura: 'Manufactura', servicios: 'Servicios' }[sel.actividad] || sel.actividad;
+      const medMap = { 'forma-libre': 'Forma libre (imprenta)', electronica: 'Factura electrónica', 'maquina-fiscal': 'Máquina fiscal' };
+      const medLabel = medMap[v('cwMedio')] || 'Forma libre (imprenta)';
       document.getElementById('cwReview').innerHTML = [
         ['Tipo de entidad', sel.tipo, ''], ['Razón social', razonSocial() || '—', ''], ['RIF', v('cwRif'), 'mono'],
-        ['Condición', v('cwCond'), ''], ['Actividad', actLabel, ''], ['Domicilio fiscal', v('cwDom'), ''],
+        ['Condición', v('cwCond'), ''], ['Medio de emisión', medLabel, ''], ['Actividad', actLabel, ''], ['Domicilio fiscal', v('cwDom'), ''],
         ['Obligaciones', obs, ''],
       ].map((r) => '<div class="rev-item"><div class="rl">' + r[0] + '</div><div class="rv' + (r[2] ? ' ' + r[2] : '') + '">' + r[1] + '</div></div>').join('');
     }
@@ -11571,11 +11627,13 @@
       // Guardar la empresa REAL en Supabase, y refrescar el selector desde la base
       if (window.sb && window.__CUENTA_ID) {
         const condFiscal = /especial/i.test(cond) ? 'especial' : (/formal/i.test(cond) ? 'formal' : 'ordinario');
+        const medioEmp = ((document.getElementById('cwMedio') || {}).value || 'forma-libre');
         const filaEmp = {
           cuenta_id: window.__CUENTA_ID,
           nombre: nombre,
           rif: rif,
           condicion_fiscal: condFiscal,
+          medio_emision: medioEmp,
           fiscal_activo: (window.__CUENTA_TIPO === 'contador'), // contador: Fiscal ON por defecto; empresa: OFF
           /* El domicilio fiscal se pedía en el asistente y NO se guardaba: había
              que volver a escribirlo en Configuración empresa por empresa. Va
@@ -11593,8 +11651,8 @@
                los datos opcionales para no bloquear el alta. Pero se AVISA: si
                se descartan en silencio, la empresa queda creada a medias y
                nadie se entera hasta que falta el dato en un documento. */
-            const perdidos = ['direccion', 'telefono', 'whatsapp', 'email'].filter((k) => filaEmp[k]);
-            delete filaEmp.direccion; delete filaEmp.telefono; delete filaEmp.whatsapp; delete filaEmp.email;
+            const perdidos = ['medio_emision', 'direccion', 'telefono', 'whatsapp', 'email'].filter((k) => filaEmp[k]);
+            delete filaEmp.medio_emision; delete filaEmp.direccion; delete filaEmp.telefono; delete filaEmp.whatsapp; delete filaEmp.email;
             return window.sb.from('empresas').insert(filaEmp).select('id').single().then(({ data: n2, error: e2 }) => {
               if (!e2 && perdidos.length && window.toast) {
                 window.toast('La empresa se creó, pero no se guardó: ' + perdidos.join(', ')

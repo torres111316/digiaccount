@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -928,17 +928,20 @@
         </div>
 
         <!-- Selector de modo de registro del Libro de Ventas -->
-        <div class="ret-dir-nav" id="ventasModeNav">
-          <button data-vmode="facturas" data-active="true">
-            <i data-lucide="file-text"></i>
-            <span class="t">Por facturas</span>
-            <span class="s">Detalle factura por factura</span>
-          </button>
-          <button data-vmode="maquina">
-            <i data-lucide="receipt"></i>
-            <span class="t">Por máquina fiscal</span>
-            <span class="s">Resumen de Reportes Z</span>
-          </button>
+        <div class="ventas-mode-bar" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+          <div class="ret-dir-nav" id="ventasModeNav" style="margin-bottom:0;">
+            <button data-vmode="facturas" data-active="true">
+              <i data-lucide="file-text"></i>
+              <span class="t">Por facturas</span>
+              <span class="s">Detalle factura por factura</span>
+            </button>
+            <button data-vmode="maquina">
+              <i data-lucide="receipt"></i>
+              <span class="t">Por máquina fiscal</span>
+              <span class="s">Resumen de Reportes Z</span>
+            </button>
+          </div>
+          <button type="button" class="btn btn-ghost" id="activarMaquinaBtn" hidden style="height:36px;font-size:12px;" title="Habilitar el formato de Reportes Z en el Libro de Ventas de esta empresa"><i data-lucide="receipt"></i> Habilitar máquina fiscal</button>
         </div>
 
         <!-- VISTA: Por facturas -->
@@ -4202,7 +4205,7 @@
         <div class="cfg-card">
           <div class="cfg-card-head"><span class="cfg-ic"><i data-lucide="file-text"></i></span><div><div class="cfg-tt">Facturación</div><div class="cfg-sub">Cómo emites tus documentos de venta.</div></div></div>
           <div class="cfg-fields">
-            <label class="cfg-f"><span>Medio de emisión</span><select id="cfgMedio"><option value="libre">Forma libre (imprenta)</option><option value="electronica">Factura electrónica</option><option value="maquina">Máquina fiscal</option></select></label>
+            <label class="cfg-f"><span>Medio de emisión</span><select id="cfgMedio"><option value="forma-libre">Forma libre (imprenta)</option><option value="electronica">Factura electrónica</option><option value="maquina-fiscal">Máquina fiscal</option></select></label>
             <label class="cfg-f"><span>Próximo N° de factura</span><input id="cfgNumFac" readonly value="—"><small class="cfg-hint">Lo calcula el sistema del último realmente emitido.</small></label>
             <label class="cfg-f"><span>Fuente de tasa de cambio</span><select id="cfgFuenteTasa"><option value="bcv">BCV (oficial)</option><option value="manual">Manual</option></select></label>
             <label class="cfg-f"><span>Tasa actual (Bs/USD)</span><input id="cfgTasa" value="" readonly><small class="cfg-hint" id="cfgTasaOrigen">Tasa oficial del BCV, se actualiza sola.</small></label>
@@ -5194,6 +5197,7 @@
           <div class="wf full cw-prev-wrap" data-tg="fp emp"><label>Razón social que se registrará</label><div class="cw-preview" id="cwPreview">—</div></div>
           <div class="wf" data-tg="std fp emp"><label>RIF</label><input id="cwRif" placeholder="J000000000 (sin guiones)"></div>
           <div class="wf" data-tg="std fp emp"><label>Condición de contribuyente</label><select id="cwCond"><option>Contribuyente ordinario</option><option>Contribuyente especial</option><option>Contribuyente formal</option></select></div>
+          <div class="wf full" data-tg="std fp emp"><label>Medio de emisión (Libro de Ventas)</label><select id="cwMedio"><option value="forma-libre">Forma libre (imprenta) · por facturas</option><option value="electronica">Factura electrónica · por facturas</option><option value="maquina-fiscal">Máquina fiscal · habilita Reportes Z</option></select></div>
           <div class="wf full" data-tg="std fp emp"><label>Domicilio fiscal</label><input id="cwDom" placeholder="Dirección fiscal completa"></div>
           <div class="wf" data-tg="std fp emp"><label>WhatsApp <span class="wf-hint">· obligatorio</span></label><input id="cwWhatsapp" type="tel" placeholder="0414-1234567"></div>
           <div class="wf" data-tg="std fp emp"><label>Teléfono</label><input id="cwTel" placeholder="0241-0000000"></div>

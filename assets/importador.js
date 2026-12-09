@@ -471,6 +471,9 @@
       const n = p.filas.length, tipo = estado.tipo;   // antes de cerrar: cerrar() borra el estado
       cerrar();
       toast(n + ' renglones cargados en el libro de ' + tipo + 's' + (p.nuevos.length ? ' · ' + p.nuevos.length + ' terceros nuevos' : ''), 'success');
+      if (tipo === 'venta' && p.filas.some((r) => r.numero_zeta) && window.__revisarUsaMaquina) {
+        await window.__revisarUsaMaquina(true);
+      }
       if (window.cargarLibroFiscal) window.cargarLibroFiscal(tipo);
       if (window.cargarTerceros) window.cargarTerceros();
     } catch (err) {
