@@ -4682,31 +4682,58 @@
         const d = parseInt(String(row.fecha || '').split('/')[0], 10);
         return d ? m + '-' + (d > 15 ? 2 : 1) : m;
       };
-      const [libRes, retRes, ajRes] = await Promise.all([
+      const [libRes, retRes, ajRes, apRes] = await Promise.all([
         window.__sbAll((q) => q.eq('empresa_id', emp.id), 'libro_fiscal', 'tipo,periodo,quincena,fecha,base,exento,alicuota,tercero_nombre'),
         window.__sbAll((q) => q.eq('empresa_id', emp.id).eq('direccion', 'sufrida').eq('tipo', 'iva'), 'retenciones', 'periodo,quincena,fecha,monto'),
         window.__sbAll((q) => q.eq('empresa_id', emp.id), 'forma30_ajustes', 'periodo,quincena,ajuste_debito,ajuste_credito').catch(() => ({ data: [] })),
+        window.sb.from('apertura').select('fecha_corte,estado').eq('empresa_id', emp.id).maybeSingle().then((r) => r, () => ({ data: null })),
       ]);
+      // Si la empresa tiene Apertura CERRADA con fecha_corte anterior al período actual,
+      // arrancamos el excedente de crédito (1.1.3.04 → casilla 20) y las retenciones de IVA
+      // por descontar (1.1.3.05 → casilla 54) desde esa fotografía, y solo sumamos movimientos
+      // de períodos POSTERIORES al corte para no duplicar nada.
+      let exc = 0, sret = 0, perCorte = '';
+      const ap = apRes && !apRes.error ? apRes.data : null;
+      if (ap && ap.estado === 'cerrada' && ap.fecha_corte) {
+        const fc = String(ap.fecha_corte);
+        const mCorte = fc.slice(0, 7);
+        const dCorte = parseInt(fc.slice(8, 10), 10) || 31;
+        const kCorte = (mCorte && porQuincenaEn(mCorte)) ? (mCorte + '-' + (dCorte > 15 ? 2 : 1)) : mCorte;
+        if (kCorte && kCorte < perActual) {
+          perCorte = kCorte;
+          const apPartRes = await window.__sbAll(
+            (q) => q.eq('empresa_id', emp.id).in('cuenta_contable', ['1.1.3.04', '1.1.3.05']),
+            'apertura_partidas',
+            'cuenta_contable,debe,haber'
+          ).catch(() => ({ data: [] }));
+          (apPartRes && !apPartRes.error ? (apPartRes.data || []) : []).forEach((p) => {
+            const neto = (Number(p.debe) || 0) - (Number(p.haber) || 0);
+            if (p.cuenta_contable === '1.1.3.04') exc = r2(exc + neto);
+            else if (p.cuenta_contable === '1.1.3.05') sret = r2(sret + neto);
+          });
+          exc = Math.max(0, exc);
+          sret = Math.max(0, sret);
+        }
+      }
       const M = {}; // período → {vb16,vb8,cb16,cb8,ret,ajDeb,ajCred}
       const g = (k) => { if (!M[k]) M[k] = { vb16: 0, vb8: 0, cb16: 0, cb8: 0, ret: 0, ajDeb: 0, ajCred: 0 }; return M[k]; };
       (libRes.data || []).forEach((row) => {
-        const k = perDe(row); if (!k || k >= perActual) return; // solo períodos ANTERIORES
+        const k = perDe(row); if (!k || k >= perActual || (perCorte && k <= perCorte)) return; // solo períodos entre corte y actual
         if (/anulada/i.test(row.tercero_nombre || '')) return; // una factura ANULADA no afecta el débito/crédito
         const m = g(k), base = Number(row.base) || 0, al = Number(row.alicuota) || 0;
         if (row.tipo === 'venta') { if (al >= 0.15) m.vb16 += base; else if (al > 0) m.vb8 += base; }
         else { if (al >= 0.15) m.cb16 += base; else if (al > 0) m.cb8 += base; }
       });
-      (retRes.data || []).forEach((row) => { const k = perDe(row); if (k && k < perActual) g(k).ret += Number(row.monto) || 0; });
+      (retRes.data || []).forEach((row) => { const k = perDe(row); if (k && k < perActual && (!perCorte || k > perCorte)) g(k).ret += Number(row.monto) || 0; });
       (ajRes && !ajRes.error ? (ajRes.data || []) : []).forEach((row) => {
         const m = row.periodo;
         if (!m) return;
         const k = (porQuincenaEn(m) && (row.quincena === 1 || row.quincena === 2)) ? (m + '-' + row.quincena) : m;
-        if (k < perActual) {
+        if (k < perActual && (!perCorte || k > perCorte)) {
           g(k).ajDeb += Number(row.ajuste_debito) || 0;
           g(k).ajCred += Number(row.ajuste_credito) || 0;
         }
       });
-      let exc = 0, sret = 0;
       Object.keys(M).sort().forEach((k) => {
         const m = M[k];
         const debito = Math.max(0, r2(r2(m.vb16 * 0.16) + r2(m.vb8 * 0.08) + m.ajDeb));
@@ -13817,6 +13844,7 @@
         if (error) { toast('No se pudo cerrar: ' + error.message, 'error'); return; }
         if (data && data.ok === false) { toast(data.motivo, 'error'); return; }
         toast('Apertura cerrada ✓ · asiento de apertura' + (data && data.asiento ? ' N° ' + data.asiento : '') + ' al ' + dmy(AP.fecha_corte), 'success');
+        if (window.__invalidarArrastres) window.__invalidarArrastres();
         cargar();
         if (window.cargarAsientos) window.cargarAsientos();
       });
@@ -13831,6 +13859,7 @@
           toast('No se pudo reabrir: ' + (error ? error.message : data.motivo), 'error'); return;
         }
         toast('Apertura reabierta · su asiento se quitó hasta que la vuelvas a cerrar', 'info');
+        if (window.__invalidarArrastres) window.__invalidarArrastres();
         cargar();
         if (window.cargarAsientos) window.cargarAsientos();
       });
