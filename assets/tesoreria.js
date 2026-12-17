@@ -55,7 +55,7 @@
          La regla es la misma que ya usa el Panel: en modo libro no hay CxP;
          en modo recibos, sí. */
       const _modoLibro = !!(emp.fiscalActivo || emp.modo === 'libro');
-      const [r1, r2, r3, r4] = await Promise.all([
+      const [r1, r2, r3, r4, r5] = await Promise.all([
         window.sb.from('cuentas_tesoreria').select('*').eq('empresa_id', emp.id).order('creado_en'),
         // Movimientos pueden superar 1000 filas → paginado (evita el tope de PostgREST)
         window.__sbAll((q) => q.eq('empresa_id', emp.id), 'movimientos_tesoreria', '*'),
@@ -63,6 +63,7 @@
         window.__sbAll((q) => q.eq('tipo', 'venta').eq('empresa_id', emp.id), 'facturas', 'numero, cliente_nombre, cliente_rif, total, total_usd, tasa, moneda, fecha, estado, condicion, emitida_en, creado_en'),
         _modoLibro ? Promise.resolve({ data: [] })
           : window.__sbAll((q) => q.eq('tipo', 'compra').eq('empresa_id', emp.id), 'libro_fiscal', 'id, numero_factura, tercero_nombre, tercero_rif, total, total_usd, tasa, moneda, fecha, tipo_doc, creado_en'),
+        window.sb.from('apertura').select('estado,fecha_corte').eq('empresa_id', emp.id).maybeSingle().then((r) => r, () => ({ data: null })),
         /* El historial de tasas se espera AQUI, con el resto.
 
            Antes se pedia por su cuenta y la tabla se pintaba sin el: sin tasa
@@ -82,7 +83,39 @@
         total_usd: f.total_usd, tasa: f.tasa, moneda: f.moneda,
         _id: f.id, emitida: f.creado_en || null,
       }));
-      _facturas = ventas.concat(compras);
+      // Partidas CxC y CxP de la Apertura cerrada (con N° de documento): se cobran y pagan aquí igual que cualquier factura
+      let apDocs = [];
+      if (r5 && !r5.error && r5.data && r5.data.estado === 'cerrada') {
+        const rapP = await window.__sbAll(
+          (q) => q.eq('empresa_id', emp.id).in('grupo', ['cxc', 'cxp']),
+          'apertura_partidas',
+          'grupo, descripcion, tercero_nombre, tercero_rif, documento, fecha_doc, debe, haber, moneda, monto_divisa, tasa'
+        ).catch(() => ({ data: [] }));
+        const fmtIso = (iso) => {
+          const p = String(iso || '').split('-');
+          return p.length === 3 ? (p[2] + '/' + p[1] + '/' + p[0].slice(-2)) : '';
+        };
+        const fechaCorte = fmtIso(r5.data.fecha_corte);
+        apDocs = (rapP && !rapP.error ? (rapP.data || []) : [])
+          .filter((p) => String(p.documento || '').trim() !== '')
+          .map((p) => {
+            const esCxc = p.grupo === 'cxc';
+            const esUsd = String(p.moneda || 'VES').toUpperCase() !== 'VES' && Number(p.monto_divisa) > 0;
+            return {
+              ref: String(p.documento || '').trim(),
+              tercero_nombre: p.tercero_nombre || p.descripcion || (esCxc ? 'Cliente apertura' : 'Proveedor apertura'),
+              tercero_rif: p.tercero_rif || '',
+              total: esCxc ? (Number(p.debe) || 0) : (Number(p.haber) || 0),
+              fecha: fmtIso(p.fecha_doc) || fechaCorte,
+              tipo: esCxc ? 'venta' : 'compra',
+              total_usd: esUsd ? Number(p.monto_divisa) : null,
+              tasa: esUsd ? (Number(p.tasa) || null) : null,
+              moneda: esUsd ? 'USD' : 'BS',
+              _origen: 'apertura',
+            };
+          });
+      }
+      _facturas = ventas.concat(compras).concat(apDocs);
       render();
       if (window.__cargarSaldosTerceros) window.__cargarSaldosTerceros();   // la columna Saldo de Terceros
     }
@@ -378,7 +411,8 @@
         const cifra = (bs, usd) => (r.enUsd
           ? '$ ' + fmt(usd) + '<div class="cx-bs">Bs ' + fmt(bs) + '</div>'
           : 'Bs ' + fmt(bs));
-        return '<tr><td class="primary">' + esc(r.f.tercero_nombre || '—') + '</td><td class="mono">' + esc(r.f.tercero_rif || '') + '</td><td>' + esc(r.f.ref || '') + '</td><td>' + esc(r.f.fecha || '') + '</td>'
+        const apTag = r.f._origen === 'apertura' ? ' ' + badge('Apertura', '#003057', '#e6f0fa') : '';
+        return '<tr><td class="primary">' + esc(r.f.tercero_nombre || '—') + '</td><td class="mono">' + esc(r.f.tercero_rif || '') + '</td><td>' + esc(r.f.ref || '') + apTag + '</td><td>' + esc(r.f.fecha || '') + '</td>'
           + '<td class="num">' + cifra(r.total, r.totalUsd) + '</td><td class="num" style="color:#0a7a44;">' + cifra(r.pag, r.pagUsd) + '</td>'
           + '<td class="num" style="font-weight:700;' + (r.pend > 0.01 ? 'color:#b42318;' : 'color:var(--fg-muted);') + '">' + cifra(r.pend, r.pendUsd) + '</td><td style="white-space:nowrap;">' + estado + accion + '</td></tr>';
       });

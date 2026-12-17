@@ -2861,16 +2861,26 @@
       // mientras el cliente no indique crédito → sin CxC/CxP fantasmas. Las ventas salen del
       // libro fiscal (no de recibos). Modo RECIBOS: control real de cobros/pagos por factura.
       const modoLibro = !!(emp.fiscalActivo || emp.modo === 'libro');
-      const [rc, rm, rf, rlc, rlv] = await Promise.all([
+      const [rc, rm, rf, rlc, rlv, rap] = await Promise.all([
         window.sb.from('cuentas_tesoreria').select('id, nombre, banco, numero, tipo, color, saldo_inicial, moneda').eq('empresa_id', emp.id),
         window.__sbAll((q) => q.eq('empresa_id', emp.id), 'movimientos_tesoreria', 'cuenta_teso_id, tipo, monto, factura_ref, creado_en'),
         window.__sbAll((q) => q.eq('tipo', 'venta').eq('empresa_id', emp.id), 'facturas', 'numero, total, total_usd, tasa, fecha, estado, emitida_en, creado_en'),
         window.__sbAll((q) => q.eq('tipo', 'compra').eq('empresa_id', emp.id), 'libro_fiscal', 'numero_factura, total, total_usd, tasa, periodo, fecha'),
         window.__sbAll((q) => q.eq('tipo', 'venta').eq('empresa_id', emp.id), 'libro_fiscal', 'numero_factura, total, periodo, fecha'),
+        window.sb.from('apertura').select('estado,fecha_corte').eq('empresa_id', emp.id).maybeSingle().then((r) => r, () => ({ data: null })),
       ]);
       const cuentas = rc.data || [], movs = rm.data || [], compras = rlc.data || [];
       const recibos = (rf.data || []).filter((f) => !/anulada/i.test(f.estado || '')); // anulados no cuentan
       const ventasLibro = rlv.data || [];
+      let apCx = [];
+      if (rap && !rap.error && rap.data && rap.data.estado === 'cerrada') {
+        const rapP = await window.__sbAll(
+          (q) => q.eq('empresa_id', emp.id).in('grupo', ['cxc', 'cxp']),
+          'apertura_partidas',
+          'grupo, documento, debe, haber, moneda, monto_divisa, tasa, fecha_doc'
+        ).catch(() => ({ data: [] }));
+        apCx = (rapP && !rapP.error ? (rapP.data || []) : []).filter((p) => String(p.documento || '').trim() !== '');
+      }
       const saldoDe = (cid, ini) => { let s = Number(ini) || 0; movs.filter((m) => m.cuenta_teso_id === cid).forEach((m) => { s += (m.tipo === 'ingreso' ? 1 : -1) * (Number(m.monto) || 0); }); return s; };
       let disp = 0;
       cuentas.filter((c) => (c.moneda || 'Bs') !== 'USD').forEach((c) => { disp += saldoDe(c.id, c.saldo_inicial); });
@@ -2915,8 +2925,30 @@
           } else { todoCxpUsd = false; }
         });
       }
-      const cxcEnUsd = !modoLibro && todoCxcUsd && cxcN > 0;
-      const cxpEnUsd = !modoLibro && todoCxpUsd && cxpN > 0;
+      // Partidas CxC y CxP pendientes cargadas en la Apertura cerrada (documento por documento)
+      apCx.forEach((p) => {
+        const ref = String(p.documento || '').trim();
+        const esCxc = p.grupo === 'cxc';
+        const tot = esCxc ? (Number(p.debe) || 0) : (Number(p.haber) || 0);
+        const pag = (esCxc ? cobros[ref] : pagos[ref]) || 0;
+        const pend = Math.max(0, tot - pag);
+        if (pend <= 0.01) return;
+        const lista = movsDe(ref, esCxc ? 'ingreso' : 'egreso');
+        const usdDoc = (String(p.moneda || 'VES').toUpperCase() !== 'VES' && Number(p.monto_divisa) > 0) ? Number(p.monto_divisa) : 0;
+        if (esCxc) {
+          cxcN++; cxc += pend;
+          if (usdDoc > 0 && lista.every((m) => tasaEnD(m.creado_en) > 0)) {
+            cxcUsd += Math.max(0, usdDoc - lista.reduce((a, m) => a + (Number(m.monto) || 0) / tasaEnD(m.creado_en), 0));
+          } else { todoCxcUsd = false; }
+        } else {
+          cxpN++; cxp += pend;
+          if (usdDoc > 0 && lista.every((m) => tasaEnD(m.creado_en) > 0)) {
+            cxpUsd += Math.max(0, usdDoc - lista.reduce((a, m) => a + (Number(m.monto) || 0) / tasaEnD(m.creado_en), 0));
+          } else { todoCxpUsd = false; }
+        }
+      });
+      const cxcEnUsd = todoCxcUsd && cxcN > 0;
+      const cxpEnUsd = todoCxpUsd && cxpN > 0;
       // Ventas: libro fiscal en modo libro; recibos en modo recibos
       const ventas = modoLibro
         ? ventasLibro.reduce((s, f) => s + window.__montoDoc(f), 0)
@@ -2929,8 +2961,8 @@
       setKpi('dashCxp', cxpEnUsd ? cxpUsd : cxp, cxpEnUsd ? '$' : 'Bs');
       setKpi('dashVentas', ventas);
       setTxt('dashBancoCuentas', cuentas.length);
-      setTxt('dashCxcCount', modoLibro ? 'Cobrado (presunción de banco)' : cxcN);
-      setTxt('dashCxpCount', modoLibro ? 'Pagado (presunción de banco)' : cxpN);
+      setTxt('dashCxcCount', (modoLibro && cxcN === 0) ? 'Cobrado (presunción de banco)' : cxcN);
+      setTxt('dashCxpCount', (modoLibro && cxpN === 0) ? 'Pagado (presunción de banco)' : cxpN);
       setTxt('dashVentasCount', ventasCount);
       setVal('dashIngresos', ingresos); setVal('dashEgresos', egresos); setVal('dashNeto', ingresos - egresos); setVal('dashPosNeta', disp + cxc - cxp);
       // Saldo por cuenta (banco strip)
@@ -13843,10 +13875,19 @@
         const { data, error } = await window.sb.rpc('cerrar_apertura', { p_empresa: emp().id });
         if (error) { toast('No se pudo cerrar: ' + error.message, 'error'); return; }
         if (data && data.ok === false) { toast(data.motivo, 'error'); return; }
-        toast('Apertura cerrada ✓ · asiento de apertura' + (data && data.asiento ? ' N° ' + data.asiento : '') + ' al ' + dmy(AP.fecha_corte), 'success');
+        // Sincroniza saldos iniciales de Tesorería (bancos/caja) desde las subcuentas de la apertura
+        let syncTxt = '';
+        try {
+          const syncRes = await window.sb.rpc('apertura_sincronizar_tesoreria', { p_empresa: emp().id });
+          if (syncRes && !syncRes.error && syncRes.data && syncRes.data.actualizadas > 0) {
+            syncTxt = ' · ' + syncRes.data.actualizadas + ' cuenta(s) de Tesorería sincronizada(s)';
+          }
+        } catch (e) {}
+        toast('Apertura cerrada ✓ · asiento de apertura' + (data && data.asiento ? ' N° ' + data.asiento : '') + ' al ' + dmy(AP.fecha_corte) + syncTxt, 'success');
         if (window.__invalidarArrastres) window.__invalidarArrastres();
         cargar();
         if (window.cargarAsientos) window.cargarAsientos();
+        if (window.cargarTesoreria) window.cargarTesoreria();
       });
 
       const rea = $('apReabrir');
