@@ -4362,7 +4362,8 @@
     const fmtF = (n) => Number(n).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     let _credF = 0, _debF = 0; // crédito fiscal (compras) y débito fiscal (ventas) del período
     let _excedAnt = 0, _retAcumAnt = 0; // arrastres del período anterior: excedente de crédito e ítem 33 (retenciones acumuladas)
-    let _arrClave = '';                 // cache: 'empresa|periodo' de los arrastres ya calculados
+    let _ajDeb = 0, _ajCred = 0, _ajMotDeb = '', _ajMotCred = ''; // ajustes de períodos anteriores: casilla 48 (ventas) y casilla 38 (compras)
+    let _arrClave = '', _ajClave = '';  // cache: 'empresa|periodo' de los arrastres y ajustes ya cargados
     // Recuadro de ISLR en la Forma 30 de Ventas — depende del régimen de la empresa:
     //  · Especial  → Anticipo de ISLR (Decreto 3.719): 1% sobre ingresos brutos, se genera
     //    AUTOMÁTICAMENTE con la declaración de IVA y sigue su periodicidad:
@@ -4406,19 +4407,173 @@
        en el HTML. Así una empresa Ordinaria veía Anticipos, que no le
        corresponden, y una Especial podía ver la Estimada. */
     window.__renderIslrBox = renderIslrBox;
+    // Parsea montos con signo (+ o -) en formato venezolano o estándar (ej. -1.234,56 / -1234.56 / 500,00).
+    function parseAjusteF30(raw) {
+      const s = String(raw == null ? '' : raw).trim().replace(/\s+/g, '');
+      if (!s) return 0;
+      const neg = s.startsWith('-');
+      let num = s.replace(/^[+-]/, '');
+      if (!num || !/^[0-9.,]+$/.test(num)) return NaN;
+      if (num.includes(',') && num.includes('.')) {
+        if (num.lastIndexOf(',') > num.lastIndexOf('.')) num = num.replace(/\./g, '').replace(',', '.');
+        else num = num.replace(/,/g, '');
+      } else if (num.includes(',')) {
+        num = num.replace(',', '.');
+      } else if ((num.match(/\./g) || []).length > 1) {
+        num = num.replace(/\./g, '');
+      }
+      const v = parseFloat(num);
+      if (!isFinite(v)) return NaN;
+      const r = Math.round(v * 100) / 100;
+      return neg ? -r : r;
+    }
+    window.__parseAjusteF30 = parseAjusteF30;
+
+    function _perAjusteActual() {
+      const perMes = '20' + _fiscalPer.aa + '-' + _fiscalPer.mm;
+      const q = (_ivaPorQuincena() && (_fiscalPer.q === 1 || _fiscalPer.q === 2)) ? _fiscalPer.q : 0;
+      return { periodo: perMes, quincena: q };
+    }
+
+    async function cargarAjustesF30(forzar) {
+      const emp = window.__EMPRESA_ACTIVA;
+      if (!window.sb || !emp || !emp.id) {
+        _ajDeb = 0; _ajCred = 0; _ajMotDeb = ''; _ajMotCred = ''; _ajClave = '';
+        actualizarAutoliquidacion();
+        return;
+      }
+      const { periodo, quincena } = _perAjusteActual();
+      const clave = emp.id + '|' + periodo + '|' + quincena;
+      if (!forzar && _ajClave === clave) return;
+      const { data, error } = await window.sb.from('forma30_ajustes')
+        .select('ajuste_debito,ajuste_credito,motivo_debito,motivo_credito')
+        .eq('empresa_id', emp.id).eq('periodo', periodo).eq('quincena', quincena)
+        .maybeSingle();
+      if (error) {
+        _ajDeb = 0; _ajCred = 0; _ajMotDeb = ''; _ajMotCred = ''; _ajClave = clave;
+        actualizarAutoliquidacion();
+        return;
+      }
+      _ajDeb = Number(data && data.ajuste_debito) || 0;
+      _ajCred = Number(data && data.ajuste_credito) || 0;
+      _ajMotDeb = (data && data.motivo_debito) || '';
+      _ajMotCred = (data && data.motivo_credito) || '';
+      _ajClave = clave;
+      actualizarAutoliquidacion();
+    }
+    window.__cargarAjustesF30 = cargarAjustesF30;
+
+    function editarAjusteF30(lado) {
+      const emp = window.__EMPRESA_ACTIVA;
+      if (!window.sb || !emp || !emp.id) { toast('Selecciona una empresa primero', 'error'); return; }
+      const { periodo, quincena } = _perAjusteActual();
+      if (window.__periodoCerrado && window.__periodoCerrado(periodo)) {
+        toast('Este período está cerrado. Reábrelo para editar ajustes de la Forma 30.', 'error');
+        return;
+      }
+      const esDeb = lado === 'debito';
+      const valActual = esDeb ? _ajDeb : _ajCred;
+      const motActual = esDeb ? _ajMotDeb : _ajMotCred;
+      const casilla = esDeb ? '48' : '38';
+      const titulo = esDeb
+        ? 'Casilla 48 · Ajustes a los Débitos Fiscales de períodos anteriores'
+        : 'Casilla 38 · Ajustes a los Créditos Fiscales de períodos anteriores';
+      window.openFormModal && window.openFormModal({
+        title: titulo,
+        saveLabel: 'Guardar ajuste',
+        fields: [
+          {
+            name: 'monto',
+            label: 'Monto del ajuste en Bs. (acepta + o −)',
+            col: 2,
+            value: valActual ? fmtF(valActual) : '',
+            placeholder: 'Ej: 1.500,00 o -1.500,00 (0 para limpiar)',
+          },
+          {
+            name: 'motivo',
+            label: 'Motivo / respaldo del ajuste (opcional)',
+            col: 2,
+            value: motActual,
+            placeholder: 'Ej: Ajuste declaración IVA período anterior / nota de crédito',
+          },
+        ],
+        onSave: (v) => {
+          const monto = parseAjusteF30(v.monto);
+          if (isNaN(monto)) {
+            toast('Monto inválido. Usa números (puedes anteponer "-" si resta).', 'error');
+            return;
+          }
+          const motivo = String(v.motivo || '').trim();
+          const row = {
+            cuenta_id: window.__CUENTA_ID,
+            empresa_id: emp.id,
+            periodo,
+            quincena,
+            ajuste_debito: esDeb ? monto : _ajDeb,
+            ajuste_credito: esDeb ? _ajCred : monto,
+            motivo_debito: esDeb ? (monto ? motivo : '') : _ajMotDeb,
+            motivo_credito: esDeb ? _ajMotCred : (monto ? motivo : ''),
+            actualizado_por: (window.__PERFIL && window.__PERFIL.email) || '',
+            actualizado_en: new Date().toISOString(),
+          };
+          window.sb.from('forma30_ajustes')
+            .upsert(row, { onConflict: 'empresa_id,periodo,quincena' })
+            .then(({ error }) => {
+              if (error) {
+                toast('No se pudo guardar el ajuste: ' + error.message + ' (¿ejecutaste sql/forma30_ajustes.sql en Supabase?)', 'error');
+                return;
+              }
+              _ajDeb = row.ajuste_debito;
+              _ajCred = row.ajuste_credito;
+              _ajMotDeb = row.motivo_debito;
+              _ajMotCred = row.motivo_credito;
+              _ajClave = emp.id + '|' + periodo + '|' + quincena;
+              _arrClave = ''; // invalida arrastres para períodos posteriores
+              actualizarAutoliquidacion();
+              toast(monto
+                ? ('Casilla ' + casilla + ' actualizada · Bs ' + fmtF(monto))
+                : ('Ajuste de casilla ' + casilla + ' limpiado (0,00)'), 'success');
+            });
+        },
+      });
+    }
+
+    ['f30c-ajRow', 'f30v-ajRow'].forEach((rowId) => {
+      const tr = document.getElementById(rowId);
+      if (tr) tr.addEventListener('click', (e) => {
+        e.preventDefault();
+        editarAjusteF30(rowId === 'f30v-ajRow' ? 'debito' : 'credito');
+      });
+    });
+
     function actualizarAutoliquidacion() {
       const setN = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = fmtF(v); };
-      const credDisp = _credF + _excedAnt;                     // crédito del período + excedente del mes anterior
-      const cuota = Math.max(0, _debF - credDisp);             // ítem 27: débito − crédito disponible
-      const exced = Math.max(0, credDisp - _debF);             // ítem 28: excedente de crédito → mes siguiente
+      const r2a = (x) => Math.round(x * 100) / 100;
+      const debTot = Math.max(0, r2a(_debF + _ajDeb));         // ítem 9 (cód. 49): débitos del período + ajuste casilla 48
+      const credDisp = Math.max(0, r2a(_credF + _excedAnt + _ajCred)); // ítem 26 (cód. 39): créditos + excedente anterior + ajuste casilla 38
+      const cuota = Math.max(0, r2a(debTot - credDisp));       // ítem 27: débito total − crédito disponible
+      const exced = Math.max(0, r2a(credDisp - debTot));       // ítem 28: excedente de crédito → mes siguiente
       const retIva = Number(window.__RET_IVA_SUFRIDA) || 0;    // ítem 34: IVA retenido por clientes ESTE período
-      const retTotal = retIva + _retAcumAnt;                   // ítem 37 = ítem 33 (acumuladas) + ítem 34 (del período)
+      const retTotal = r2a(retIva + _retAcumAnt);              // ítem 37 = ítem 33 (acumuladas) + ítem 34 (del período)
       const descontadas = Math.min(cuota, retTotal);           // ítem 38: se descuenta hasta agotar la cuota
-      const saldoRet = retTotal - descontadas;                 // ítem 39: retenciones no aplicadas → mes siguiente
-      const pagar = Math.max(0, cuota - descontadas);          // ítem 48: lo que realmente se paga
-      // Sección de COMPRAS: excedente del mes anterior (ítem 21) → Total Créditos Fiscales (ítem 26, cód. 39)
+      const saldoRet = r2a(retTotal - descontadas);            // ítem 39: retenciones no aplicadas → mes siguiente
+      const pagar = Math.max(0, r2a(cuota - descontadas));     // ítem 48: lo que realmente se paga
+      // Casillas de ajuste de períodos anteriores (38 compras y 48 ventas)
+      setN('f30c-ajCred', _ajCred);
+      setN('f30v-ajDeb', _ajDeb);
+      const ajRowC = document.getElementById('f30c-ajRow');
+      const ajRowV = document.getElementById('f30v-ajRow');
+      if (ajRowC) ajRowC.classList.toggle('f30-aj-activo', Math.abs(_ajCred) > 0.004);
+      if (ajRowV) ajRowV.classList.toggle('f30-aj-activo', Math.abs(_ajDeb) > 0.004);
+      const ajNotaC = document.getElementById('f30c-ajNota');
+      const ajNotaV = document.getElementById('f30v-ajNota');
+      if (ajNotaC) ajNotaC.textContent = (Math.abs(_ajCred) > 0.004 && _ajMotCred) ? _ajMotCred : '';
+      if (ajNotaV) ajNotaV.textContent = (Math.abs(_ajDeb) > 0.004 && _ajMotDeb) ? _ajMotDeb : '';
+      // Sección de COMPRAS: excedente del mes anterior (ítem 21) + ajuste (ítem 24) → Total Créditos Fiscales (ítem 26, cód. 39)
       setN('f30c-excedAnt', _excedAnt);
-      setN('f30c-credTot', _credF + _excedAnt);
+      setN('f30c-credTot', credDisp);
+      // Sección de VENTAS: Total Débitos Fiscales (ítem 9, cód. 49) y Autoliquidación
+      setN('f30v-debTot', debTot);
       setN('f30v-cuota', cuota);
       setN('f30v-exced', exced);
       setN('f30v-subt1', cuota);        // ítem 32: sub-total (sin sustitutivas = cuota)
@@ -4443,7 +4598,13 @@
          propia Forma 30. */
       const anterior = 'del período anterior';
 
-      setN('fisKpiDebito', _debF);
+      setN('fisKpiDebito', debTot);
+      const kDebSub = document.getElementById('fisKpiDebitoSub');
+      if (kDebSub) {
+        kDebSub.textContent = Math.abs(_ajDeb) > 0.004
+          ? ('Bs ' + fmtF(_debF) + ' del período ' + (_ajDeb > 0 ? '+ ' : '− ') + 'Bs ' + fmtF(Math.abs(_ajDeb)) + ' ajuste')
+          : 'IVA de las ventas';
+      }
 
       /* EL CREDITO QUE SE ENSEÑA ES EL DISPONIBLE, no solo el del período.
 
@@ -4464,10 +4625,14 @@
       if (kCredLbl) kCredLbl.textContent = 'Crédito Fiscal · Disponible';
       const kCredSub = document.getElementById('fisKpiCreditoSub');
       if (kCredSub) {
-        kCredSub.textContent = _excedAnt > 0
-          ? ('Bs ' + fmtF(_credF) + ' del período + Bs ' + fmtF(_excedAnt)
-             + ' ' + anterior)
-          : 'IVA de las compras';
+        if (_excedAnt > 0 || Math.abs(_ajCred) > 0.004) {
+          let txt = 'Bs ' + fmtF(_credF) + ' del período';
+          if (_excedAnt > 0) txt += ' + Bs ' + fmtF(_excedAnt) + ' ' + anterior;
+          if (Math.abs(_ajCred) > 0.004) txt += (_ajCred > 0 ? ' + ' : ' − ') + 'Bs ' + fmtF(Math.abs(_ajCred)) + ' ajuste';
+          kCredSub.textContent = txt;
+        } else {
+          kCredSub.textContent = 'IVA de las compras';
+        }
       }
 
       const kIva = document.getElementById('fisKpiIva');
@@ -4517,12 +4682,13 @@
         const d = parseInt(String(row.fecha || '').split('/')[0], 10);
         return d ? m + '-' + (d > 15 ? 2 : 1) : m;
       };
-      const [libRes, retRes] = await Promise.all([
+      const [libRes, retRes, ajRes] = await Promise.all([
         window.__sbAll((q) => q.eq('empresa_id', emp.id), 'libro_fiscal', 'tipo,periodo,quincena,fecha,base,exento,alicuota,tercero_nombre'),
         window.__sbAll((q) => q.eq('empresa_id', emp.id).eq('direccion', 'sufrida').eq('tipo', 'iva'), 'retenciones', 'periodo,quincena,fecha,monto'),
+        window.__sbAll((q) => q.eq('empresa_id', emp.id), 'forma30_ajustes', 'periodo,quincena,ajuste_debito,ajuste_credito').catch(() => ({ data: [] })),
       ]);
-      const M = {}; // período → {vb16,vb8,cb16,cb8,ret}
-      const g = (k) => { if (!M[k]) M[k] = { vb16: 0, vb8: 0, cb16: 0, cb8: 0, ret: 0 }; return M[k]; };
+      const M = {}; // período → {vb16,vb8,cb16,cb8,ret,ajDeb,ajCred}
+      const g = (k) => { if (!M[k]) M[k] = { vb16: 0, vb8: 0, cb16: 0, cb8: 0, ret: 0, ajDeb: 0, ajCred: 0 }; return M[k]; };
       (libRes.data || []).forEach((row) => {
         const k = perDe(row); if (!k || k >= perActual) return; // solo períodos ANTERIORES
         if (/anulada/i.test(row.tercero_nombre || '')) return; // una factura ANULADA no afecta el débito/crédito
@@ -4531,12 +4697,21 @@
         else { if (al >= 0.15) m.cb16 += base; else if (al > 0) m.cb8 += base; }
       });
       (retRes.data || []).forEach((row) => { const k = perDe(row); if (k && k < perActual) g(k).ret += Number(row.monto) || 0; });
+      (ajRes && !ajRes.error ? (ajRes.data || []) : []).forEach((row) => {
+        const m = row.periodo;
+        if (!m) return;
+        const k = (porQuincenaEn(m) && (row.quincena === 1 || row.quincena === 2)) ? (m + '-' + row.quincena) : m;
+        if (k < perActual) {
+          g(k).ajDeb += Number(row.ajuste_debito) || 0;
+          g(k).ajCred += Number(row.ajuste_credito) || 0;
+        }
+      });
       let exc = 0, sret = 0;
       Object.keys(M).sort().forEach((k) => {
         const m = M[k];
-        const debito = r2(r2(m.vb16 * 0.16) + r2(m.vb8 * 0.08));
+        const debito = Math.max(0, r2(r2(m.vb16 * 0.16) + r2(m.vb8 * 0.08) + m.ajDeb));
         const credito = r2(r2(m.cb16 * 0.16) + r2(m.cb8 * 0.08));
-        const credDisp = r2(credito + exc);
+        const credDisp = Math.max(0, r2(credito + exc + m.ajCred));
         const credAp = Math.min(debito, credDisp);
         const resto = r2(debito - credAp);
         const retDisp = r2(m.ret + sret);
@@ -4548,7 +4723,7 @@
       actualizarAutoliquidacion();
     }
     window.__calcularArrastres = calcularArrastres;
-    window.__invalidarArrastres = () => { _arrClave = ''; }; // forzar recálculo tras modificar datos
+    window.__invalidarArrastres = () => { _arrClave = ''; _ajClave = ''; }; // forzar recálculo tras modificar datos
     window.__recalcAutoliq = actualizarAutoliquidacion;
     // Sincroniza el encabezado del módulo Fiscal (RIF, condición) y el membrete de los libros
     window.__syncFiscalHeader = function () {
@@ -6819,6 +6994,7 @@
         if (window.__setTabCount) window.__setTabCount(esCompra ? 'compras' : 'ventas', 0);
         _libroData[tipo] = [];
         actualizarAutoliquidacion();
+        cargarAjustesF30();
         calcularArrastres(); // el período puede no tener operaciones propias pero SÍ arrastre del mes anterior
       };
       if (!window.sb || !window.__EMPRESA_ACTIVA || !window.__EMPRESA_ACTIVA.id) { pintarFiltroSucursal(tabName, tipo, [], []); vacio(); return; }
@@ -7000,6 +7176,7 @@
         renderIslrBox(tBase + tEx);
       }
       actualizarAutoliquidacion();
+      cargarAjustesF30();
       calcularArrastres(); // trae excedente de crédito y retenciones acumuladas del período anterior
     }
     window.cargarLibroFiscal = cargarLibroFiscal;

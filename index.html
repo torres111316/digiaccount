@@ -701,7 +701,7 @@
             <span class="kpi-icon"><i data-lucide="arrow-up-right"></i></span>
           </div>
           <div class="kpi-value"><span class="currency">Bs</span> <span id="fisKpiDebito">0,00</span></div>
-          <div class="kpi-sub"><span class="meta">IVA de las ventas</span></div>
+          <div class="kpi-sub"><span class="meta" id="fisKpiDebitoSub">IVA de las ventas</span></div>
         </div>
         <div class="kpi">
           <div class="kpi-head">
@@ -877,7 +877,7 @@
                 <tr><td class="item">21</td><td class="concepto">Excedente Créditos Fiscales del mes Anterior (ítem 60 declaración anterior)</td><td class="cod"></td><td class="num"></td><td class="cod">20</td><td class="num" id="f30c-excedAnt">0,00</td></tr>
                 <tr><td class="item">22</td><td class="concepto">Reintegro Solicitado (sólo Exportadores)</td><td class="cod"></td><td class="num"></td><td class="cod">21</td><td class="num">0,00</td></tr>
                 <tr><td class="item">23</td><td class="concepto">Reintegro Solicitado (quien suministre bienes o servicios a entes exonerados)</td><td class="cod"></td><td class="num"></td><td class="cod">81</td><td class="num">0,00</td></tr>
-                <tr><td class="item">24</td><td class="concepto">Ajustes a los Créditos Fiscales de períodos anteriores</td><td class="cod"></td><td class="num"></td><td class="cod">38</td><td class="num">0,00</td></tr>
+                <tr class="f30-ajustable" id="f30c-ajRow" title="Clic para registrar o editar ajuste a los créditos fiscales de períodos anteriores (casilla 38)"><td class="item">24</td><td class="concepto">Ajustes a los Créditos Fiscales de períodos anteriores <button type="button" class="f30-edit-btn" id="f30c-ajEdit" title="Editar ajuste casilla 38"><i data-lucide="pencil"></i></button><span class="f30-aj-nota" id="f30c-ajNota"></span></td><td class="cod"></td><td class="num"></td><td class="cod">38</td><td class="num" id="f30c-ajCred">0,00</td></tr>
                 <tr><td class="item">25</td><td class="concepto">Certificados de Débitos Fiscales Exonerados (emitidos por entes exonerados)</td><td class="cod"></td><td class="num"></td><td class="cod">82</td><td class="num">0,00</td></tr>
                 <tr class="total"><td class="item">26</td><td class="concepto">Total Créditos Fiscales</td><td class="cod"></td><td class="num"></td><td class="cod">39</td><td class="num" id="f30c-credTot">0,00</td></tr>
               </tbody>
@@ -1082,7 +1082,7 @@
                 <tr><td class="item">4</td><td class="concepto">Ventas Internas Gravadas por Alícuota General más Alícuota Adicional</td><td class="cod">442</td><td class="num" id="f30v-baseAd">0,00</td><td class="cod">452</td><td class="num" id="f30v-ivaAd">0,00</td></tr>
                 <tr><td class="item">5</td><td class="concepto">Ventas Internas Gravadas por Alícuota Reducida</td><td class="cod">443</td><td class="num" id="f30v-base8">0,00</td><td class="cod">453</td><td class="num" id="f30v-iva8">0,00</td></tr>
                 <tr class="subtot"><td class="item">6</td><td class="concepto">Total Ventas y Débitos Fiscal para efectos de Determinación</td><td class="cod">46</td><td class="num" id="f30v-baseTot">0,00</td><td class="cod">47</td><td class="num" id="f30v-ivaTot">0,00</td></tr>
-                <tr><td class="item">7</td><td class="concepto">Ajustes a los Débitos Fiscales de períodos anteriores</td><td class="cod"></td><td class="num"></td><td class="cod">48</td><td class="num">0,00</td></tr>
+                <tr class="f30-ajustable" id="f30v-ajRow" title="Clic para registrar o editar ajuste a los débitos fiscales de períodos anteriores (casilla 48)"><td class="item">7</td><td class="concepto">Ajustes a los Débitos Fiscales de períodos anteriores <button type="button" class="f30-edit-btn" id="f30v-ajEdit" title="Editar ajuste casilla 48"><i data-lucide="pencil"></i></button><span class="f30-aj-nota" id="f30v-ajNota"></span></td><td class="cod"></td><td class="num"></td><td class="cod">48</td><td class="num" id="f30v-ajDeb">0,00</td></tr>
                 <tr><td class="item">8</td><td class="concepto">Certificados de Débitos Fiscales Exonerados (recibos de entes exonerados)</td><td class="cod"></td><td class="num"></td><td class="cod">80</td><td class="num">0,00</td></tr>
                 <tr class="total"><td class="item">9</td><td class="concepto">Total Débitos Fiscales</td><td class="cod"></td><td class="num"></td><td class="cod">49</td><td class="num" id="f30v-debTot">0,00</td></tr>
                 <tr class="sec"><td colspan="6">Autoliquidación</td></tr>
